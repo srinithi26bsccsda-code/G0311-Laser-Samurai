@@ -1,4 +1,4 @@
-import { Entity, Particle, Projectile } from "./entities.js";
+import { Blocker, Entity, Particle, Projectile } from "./entities.js";
 import { LEVELS } from "./levels.js";
 
 const WIDTH = 960;
@@ -103,6 +103,7 @@ export class Game {
     this.elapsed = 0;
     this.lastTime = 0;
     this.levelIndex = 0;
+    this.waveIndex = 0;
     this.score = 0;
     this.combo = 0;
     this.player = new Entity(235, 305, 46, 96, "#35e7f2");
@@ -118,6 +119,7 @@ export class Game {
     this.enemy.state = "IDLE";
     this.enemy.stateTime = 0;
     this.projectiles = [];
+    this.blockers = [];
     this.particles = [];
     this.sound = new SoundSynth();
     this.hitStop = 0;
@@ -149,7 +151,7 @@ export class Game {
   update(dt) {
     if (this.input.pressed("Backquote")) this.debug = !this.debug;
     if (this.state === GameState.TITLE && (this.input.pressed("Space", "Enter") || this.input.mousePressed)) {
-      this.state = GameState.PLAYING;
+      this.beginLevel(this.levelIndex);
       this.sound.play("parry");
       this.tutorialAlpha = 1;
     }
@@ -166,7 +168,23 @@ export class Game {
 
     this.updatePlayer(dt);
     this.updateEnemy(dt);
+    for (const blocker of this.blockers) blocker.update(dt);
     this.updateProjectiles(dt);
+  }
+
+  beginLevel(index) {
+    this.levelIndex = index;
+    this.waveIndex = 0;
+    this.enemy.health = 2;
+    this.enemy.state = "IDLE";
+    this.enemy.stateTime = 0;
+    this.player.health = Math.max(1, this.player.health);
+    this.projectiles = [];
+    const level = LEVELS[this.levelIndex];
+    this.blockers = level.blocker
+      ? [new Blocker(575, 344, 24, 84, "y", 48, 2.2)]
+      : [];
+    this.state = GameState.PLAYING;
   }
 
   updatePlayer(dt) {
@@ -241,6 +259,11 @@ export class Game {
     for (const projectile of this.projectiles) {
       projectile.update(dt);
       if (!projectile.active) continue;
+      if (this.blockers.some((blocker) => projectile.intersects(blocker))) {
+        projectile.active = false;
+        this.burst(projectile.x, projectile.y, "#aaa5ff", 5);
+        continue;
+      }
 
       if (projectile.owner === "enemy") {
         const guard = new Entity(this.player.x + 6, this.player.y + 38, 104, 45);
@@ -297,7 +320,10 @@ export class Game {
 
     if (this.player.state === "SLASHING" && this.player.stateTime >= 0.12 && this.player.stateTime < 0.2) {
       const slash = new Entity(this.player.x + 260, this.player.y + 42, 210, 45);
-      if (slash.intersects(this.enemy)) {
+      if (this.blockers.some((blocker) => slash.intersects(blocker))) {
+        this.burst(575, slash.y + 20, "#aaa5ff", 5);
+        this.player.stateTime = 0.21;
+      } else if (slash.intersects(this.enemy)) {
         this.damageEnemy(false);
         this.player.stateTime = 0.21;
       }
@@ -322,7 +348,21 @@ export class Game {
     this.burst(this.enemy.x + 18, this.enemy.y + 56, "#b1ffca", 14);
     this.sound.play("hit");
     this.tutorialAlpha = 0;
-    if (this.enemy.health <= 0) this.state = GameState.LEVEL_CLEAR;
+    if (this.enemy.health <= 0) {
+      const level = LEVELS[this.levelIndex];
+      if (this.waveIndex + 1 < level.waves) {
+        this.waveIndex += 1;
+        this.enemy.health = 2;
+        this.enemy.state = "IDLE";
+        this.enemy.stateTime = 0;
+        this.burst(this.enemy.x + 18, this.enemy.y + 56, "#ffd166", 18);
+        this.tutorialText = `WAVE ${this.waveIndex + 1} INCOMING`;
+        this.tutorialAlpha = 1;
+        this.state = GameState.PLAYING;
+      } else {
+        this.state = GameState.LEVEL_CLEAR;
+      }
+    }
   }
 
   burst(x, y, color, count) {
@@ -348,6 +388,8 @@ export class Game {
     this.enemy.state = "IDLE";
     this.enemy.stateTime = 0;
     this.projectiles = [];
+    this.waveIndex = 0;
+    this.blockers = [];
   }
 
   drawBackground() {
@@ -459,6 +501,7 @@ export class Game {
       ctx.translate((Math.random() - 0.5) * this.shake * 28, (Math.random() - 0.5) * this.shake * 22);
     }
     this.drawBackground();
+    for (const blocker of this.blockers) blocker.draw(ctx);
     this.drawSamurai(this.player, 1, "#35e7f2");
     this.drawSamurai(this.enemy, -1, "#ff4f8b");
     for (const projectile of this.projectiles) projectile.draw(ctx);
@@ -475,7 +518,7 @@ export class Game {
       ctx.textAlign = "left";
       ctx.fillStyle = "#c5d5ef";
       ctx.font = "600 13px Rajdhani, sans-serif";
-      ctx.fillText("DOJO TRAINING  /  WAVE 1", 30, 36);
+      ctx.fillText(`${LEVELS[this.levelIndex].name.toUpperCase()} / WAVE ${this.waveIndex + 1}`, 30, 36);
       ctx.textAlign = "right";
       ctx.fillStyle = "#35e7f2";
       ctx.fillText("BLOCK  SHIFT / RIGHT CLICK", 930, 36);
@@ -534,7 +577,7 @@ export class Game {
 
     ctx.textAlign = "center";
     ctx.fillStyle = "#d4e5ff";
-    ctx.fillText(`LEVEL ${this.levelIndex + 1}  /  ${LEVELS[this.levelIndex].name.toUpperCase()}`, 480, 24);
+    ctx.fillText(`LEVEL ${this.levelIndex + 1}  /  WAVE ${this.waveIndex + 1} OF ${LEVELS[this.levelIndex].waves}`, 480, 24);
     ctx.fillStyle = "#8ea2c3";
     ctx.fillText(`SCORE ${this.score}     COMBO x${this.combo}`, 480, 511);
     ctx.beginPath();

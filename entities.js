@@ -90,3 +90,34 @@ export class Particle {
     ctx.globalAlpha = 1;
   }
 }
+
+export class Blocker extends Entity {
+  constructor(x, y, width, height, axis = "y", amplitude = 65, period = 2.4) {
+    super(x, y, width, height, "#7b72ff");
+    this.originX = x;
+    this.originY = y;
+    this.axis = axis;
+    this.amplitude = amplitude;
+    this.period = period;
+    this.phase = 0;
+  }
+
+  update(dt) {
+    this.phase += dt;
+    const offset = Math.sin((this.phase / this.period) * Math.PI * 2) * this.amplitude;
+    if (this.axis === "x") this.x = this.originX + offset;
+    else this.y = this.originY + offset;
+  }
+
+  draw(ctx) {
+    ctx.save();
+    ctx.shadowColor = this.color;
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = "rgba(123, 114, 255, 0.3)";
+    ctx.fillRect(this.x, this.y, this.width, this.height);
+    ctx.strokeStyle = "#aaa5ff";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(this.x, this.y, this.width, this.height);
+    ctx.restore();
+  }
+}
