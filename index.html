@@ -15,6 +15,7 @@
       </header>
       <div class="canvas-frame">
         <canvas id="game" width="960" height="540" aria-label="Laser Samurai game"></canvas>
+        <p id="load-status" class="load-status" role="status">Loading the dojo...</p>
       </div>
       <footer class="controls-hint">
         <span><kbd>SPACE</kbd> / CLICK STRIKE</span>
@@ -23,6 +24,20 @@
         <span><kbd>ESC</kbd> PAUSE</span>
       </footer>
     </main>
+    <script>
+      window.addEventListener("error", function (event) {
+        if (event.target instanceof HTMLScriptElement) {
+          var status = document.querySelector("#load-status");
+          if (status) {
+            status.textContent = "The game files could not be loaded. Refresh the page or try again later.";
+            status.classList.add("load-error");
+          }
+        }
+      }, true);
+    </script>
     <script type="module" src="./main.js"></script>
+    <noscript>
+      <p class="noscript-message">Laser Samurai requires JavaScript. Enable JavaScript and reload the page.</p>
+    </noscript>
   </body>
 </html>

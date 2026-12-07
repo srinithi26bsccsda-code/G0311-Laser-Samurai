@@ -14,6 +14,8 @@ Then open <http://localhost:8000>.
 
 No package installation or build step is required.
 
+The GitHub Actions workflow in `.github/workflows/pages.yml` publishes the repository root to GitHub Pages whenever `main` is updated. In the repository settings, set **Pages > Build and deployment > Source** to **GitHub Actions**. The first deployment requires a successful workflow run.
+
 ## Controls
 
 | Action | Keyboard | Mouse |
