@@ -1,4 +1,4 @@
-import { Entity, Projectile } from "./entities.js";
+import { Entity, Particle, Projectile } from "./entities.js";
 import { LEVELS } from "./levels.js";
 
 const WIDTH = 960;
@@ -58,6 +58,40 @@ class Input {
   }
 }
 
+class SoundSynth {
+  constructor() {
+    this.context = null;
+  }
+
+  play(kind) {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    if (!this.context) this.context = new Audio();
+    if (this.context.state === "suspended") this.context.resume();
+    const now = this.context.currentTime;
+    const settings = {
+      laser: [170, 0.13, "sawtooth"],
+      parry: [740, 0.22, "triangle"],
+      slash: [310, 0.16, "sawtooth"],
+      hit: [120, 0.2, "square"],
+    }[kind];
+    if (!settings) return;
+    const [frequency, duration, type] = settings;
+    const oscillator = this.context.createOscillator();
+    const gain = this.context.createGain();
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(frequency, now);
+    oscillator.frequency.exponentialRampToValueAtTime(Math.max(45, frequency * 0.42), now + duration);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.12, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    oscillator.connect(gain);
+    gain.connect(this.context.destination);
+    oscillator.start(now);
+    oscillator.stop(now + duration);
+  }
+}
+
 export class Game {
   constructor(canvas) {
     this.canvas = canvas;
@@ -84,6 +118,12 @@ export class Game {
     this.enemy.state = "IDLE";
     this.enemy.stateTime = 0;
     this.projectiles = [];
+    this.particles = [];
+    this.sound = new SoundSynth();
+    this.hitStop = 0;
+    this.shake = 0;
+    this.tutorialText = "[HOLD BLOCK] catch the incoming bolt";
+    this.tutorialAlpha = 1;
     this.loop = this.loop.bind(this);
   }
 
@@ -95,7 +135,12 @@ export class Game {
     const dt = this.lastTime ? Math.min((timestamp - this.lastTime) / 1000, 0.05) : 0;
     this.lastTime = timestamp;
     this.elapsed += dt;
-    this.update(dt);
+    if (this.hitStop > 0) this.hitStop = Math.max(0, this.hitStop - dt);
+    else this.update(dt);
+    this.shake = Math.max(0, this.shake - dt * 2.5);
+    for (const particle of this.particles) particle.update(dt);
+    this.particles = this.particles.filter((particle) => particle.life > 0);
+    this.tutorialAlpha = Math.max(0, this.tutorialAlpha - dt * 0.04);
     this.render();
     this.input.endFrame();
     requestAnimationFrame(this.loop);
@@ -105,6 +150,8 @@ export class Game {
     if (this.input.pressed("Backquote")) this.debug = !this.debug;
     if (this.state === GameState.TITLE && (this.input.pressed("Space", "Enter") || this.input.mousePressed)) {
       this.state = GameState.PLAYING;
+      this.sound.play("parry");
+      this.tutorialAlpha = 1;
     }
     if (this.state !== GameState.PLAYING) {
       if (this.state === GameState.LEVEL_CLEAR && this.input.pressed("Space", "Enter")) {
@@ -148,6 +195,7 @@ export class Game {
         player.state = "SLASHING";
         player.stateTime = 0;
         player.attackCooldown = 0.64;
+        this.sound.play("slash");
       }
     }
 
@@ -173,6 +221,7 @@ export class Game {
     } else if (enemy.state === "TELEGRAPH" && enemy.stateTime >= 0.8) {
       enemy.state = "FIRING";
       enemy.stateTime = 0;
+      this.sound.play("laser");
       for (let i = 0; i < level.shotsPerVolley; i += 1) {
         this.projectiles.push(new Projectile(enemy.x - 12, enemy.y + 49 + i * 12, -340));
       }
@@ -206,6 +255,12 @@ export class Game {
             this.combo += 1;
             this.enemy.state = "STAGGERED";
             this.enemy.stateTime = 0;
+            this.hitStop = 0.05;
+            this.shake = 0.2;
+            this.burst(this.player.x + 98, this.player.y + 61, "#9fffff", 12);
+            this.sound.play("parry");
+            this.tutorialText = "[STRIKE NOW!] enemy staggered";
+            this.tutorialAlpha = 1;
           } else {
             projectile.active = false;
           }
@@ -216,6 +271,8 @@ export class Game {
           this.player.stateTime = 0;
           this.player.invulnerability = 0.8;
           this.combo = 0;
+          this.burst(this.player.x + 25, this.player.y + 58, "#ff557f", 9);
+          this.sound.play("hit");
           if (this.player.health <= 0) this.state = GameState.GAME_OVER;
         }
       } else {
@@ -260,7 +317,22 @@ export class Game {
     this.enemy.stateTime = 0;
     this.score += reflected ? 200 : 150;
     this.combo += 1;
+    this.hitStop = 0.055;
+    this.shake = 0.3;
+    this.burst(this.enemy.x + 18, this.enemy.y + 56, "#b1ffca", 14);
+    this.sound.play("hit");
+    this.tutorialAlpha = 0;
     if (this.enemy.health <= 0) this.state = GameState.LEVEL_CLEAR;
+  }
+
+  burst(x, y, color, count) {
+    for (let i = 0; i < count; i += 1) {
+      const angle = (Math.PI * 2 * i) / count;
+      const speed = 35 + Math.random() * 120;
+      this.particles.push(
+        new Particle(x, y, color, Math.cos(angle) * speed, Math.sin(angle) * speed, 0.25 + Math.random() * 0.25),
+      );
+    }
   }
 
   resetGame() {
@@ -382,10 +454,15 @@ export class Game {
   render() {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, WIDTH, HEIGHT);
+    ctx.save();
+    if (this.shake > 0) {
+      ctx.translate((Math.random() - 0.5) * this.shake * 28, (Math.random() - 0.5) * this.shake * 22);
+    }
     this.drawBackground();
     this.drawSamurai(this.player, 1, "#35e7f2");
     this.drawSamurai(this.enemy, -1, "#ff4f8b");
     for (const projectile of this.projectiles) projectile.draw(ctx);
+    for (const particle of this.particles) particle.draw(ctx);
     ctx.fillStyle = "#9cb1d2";
     ctx.font = "600 12px Rajdhani, sans-serif";
     ctx.textAlign = "center";
@@ -405,6 +482,14 @@ export class Game {
       ctx.textAlign = "center";
       ctx.fillStyle = "#9cb1d2";
       ctx.fillText("SPACE / CLICK TO STRIKE", 480, 489);
+      this.drawHud();
+      if (this.tutorialAlpha > 0) {
+        ctx.globalAlpha = this.tutorialAlpha;
+        ctx.fillStyle = "#fff2a8";
+        ctx.font = "700 14px Orbitron, sans-serif";
+        ctx.fillText(this.tutorialText, 480, 72);
+        ctx.globalAlpha = 1;
+      }
     } else if (this.state === GameState.LEVEL_CLEAR) {
       this.drawOverlay("BOT DEFEATED", "Press SPACE to return to the title");
     } else if (this.state === GameState.GAME_OVER) {
@@ -419,6 +504,50 @@ export class Game {
       ctx.font = "12px monospace";
       ctx.fillText(`STATE ${this.state} / ${this.player.state}  TIME ${this.elapsed.toFixed(2)}s`, 12, 525);
     }
+    ctx.restore();
+  }
+
+  drawHud() {
+    const ctx = this.ctx;
+    ctx.textAlign = "left";
+    ctx.font = "600 12px Rajdhani, sans-serif";
+    ctx.fillStyle = "#b8c8e3";
+    ctx.fillText("VITALS", 30, 60);
+    for (let i = 0; i < 3; i += 1) {
+      ctx.fillStyle = i < this.player.health ? "#41e9f2" : "#26334b";
+      ctx.beginPath();
+      ctx.arc(40 + i * 18, 78, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#1c2940";
+    ctx.fillRect(30, 92, 82, 5);
+    ctx.fillStyle = "#78f5ff";
+    ctx.fillRect(30, 92, 82 * (this.player.stamina / 100), 5);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#b8c8e3";
+    ctx.fillText("ENEMY INTEGRITY", 930, 60);
+    ctx.fillStyle = "#311b32";
+    ctx.fillRect(848, 70, 82, 9);
+    ctx.fillStyle = "#ff4f8b";
+    ctx.fillRect(848, 70, 82 * Math.max(0, this.enemy.health / 2), 9);
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#d4e5ff";
+    ctx.fillText(`LEVEL ${this.levelIndex + 1}  /  ${LEVELS[this.levelIndex].name.toUpperCase()}`, 480, 24);
+    ctx.fillStyle = "#8ea2c3";
+    ctx.fillText(`SCORE ${this.score}     COMBO x${this.combo}`, 480, 511);
+    ctx.beginPath();
+    ctx.strokeStyle = "#263650";
+    ctx.lineWidth = 4;
+    ctx.arc(480, 468, 17, -Math.PI / 2, Math.PI * 1.5);
+    ctx.stroke();
+    const ready = 1 - this.player.attackCooldown / 0.64;
+    ctx.beginPath();
+    ctx.strokeStyle = ready >= 1 ? "#83ffb5" : "#35e7f2";
+    ctx.lineWidth = 4;
+    ctx.arc(480, 468, 17, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, Math.min(ready, 1)));
+    ctx.stroke();
   }
 
   drawOverlay(title, subtitle) {
