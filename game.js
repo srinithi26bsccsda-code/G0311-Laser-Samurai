@@ -3,6 +3,11 @@ import { LEVELS } from "./levels.js";
 
 const WIDTH = 960;
 const HEIGHT = 540;
+function phaseOpening(level, bossPhase) {
+  const phase = level.bossPhases && level.bossPhases[bossPhase - 1];
+  return phase && phase.openingMs ? phase.openingMs : level.openingMs;
+}
+
 const GameState = Object.freeze({
   TITLE: "TITLE",
   PLAYING: "PLAYING",
@@ -114,8 +119,16 @@ export class Game {
     this.player.attackCooldown = 0;
     this.player.parryWindow = 0;
     this.player.invulnerability = 0;
+    this.player.lane = "mid";
     this.enemy = new Entity(680, 305, 46, 96, "#ff4f8b");
     this.enemy.health = 2;
+    this.enemy.maxHealth = 2;
+    this.enemy.armor = 0;
+    this.enemy.maxArmor = 0;
+    this.enemy.bossPhase = 0;
+    this.enemy.armorRegenTime = 0;
+    this.enemy.feintCooldown = 0;
+    this.enemy.volleyIndex = 0;
     this.enemy.state = "IDLE";
     this.enemy.stateTime = 0;
     this.projectiles = [];
@@ -175,16 +188,43 @@ export class Game {
   beginLevel(index) {
     this.levelIndex = index;
     this.waveIndex = 0;
+    const level = LEVELS[this.levelIndex];
     this.enemy.health = 2;
+    this.enemy.maxHealth = 2;
+    this.enemy.maxArmor = level.armorLayers || 0;
+    this.enemy.armor = this.enemy.maxArmor;
+    this.enemy.bossPhase = 0;
+    this.enemy.armorRegenTime = 0;
+    this.enemy.feintCooldown = 0;
+    this.enemy.volleyIndex = 0;
     this.enemy.state = "IDLE";
     this.enemy.stateTime = 0;
     this.player.health = Math.max(1, this.player.health);
+    this.player.lane = "mid";
+    this.player.y = 305;
     this.projectiles = [];
-    const level = LEVELS[this.levelIndex];
-    this.blockers = level.blocker
-      ? [new Blocker(575, 344, 24, 84, "y", 48, 2.2)]
-      : [];
+    this.enemy.maxHealth = level.bossHealth || 2;
+    this.enemy.health = this.enemy.maxHealth;
+    this.blockers = [];
+    if (level.blocker) {
+      if (level.splitBarrier) {
+        this.blockers.push(new Blocker(548, 328, 18, 68, "y", 40, 2.2));
+        this.blockers.push(new Blocker(620, 365, 18, 68, "y", 40, 2.8));
+      } else {
+        this.blockers.push(new Blocker(575, 344, 24, 84, "y", 48, 2.2));
+      }
+    }
     this.state = GameState.PLAYING;
+  }
+
+  laneOffset(lane) {
+    if (lane === "high") return -26;
+    if (lane === "low") return 26;
+    return 0;
+  }
+
+  laneY(lane) {
+    return 354 + this.laneOffset(lane);
   }
 
   updatePlayer(dt) {
@@ -194,6 +234,12 @@ export class Game {
     player.invulnerability = Math.max(0, player.invulnerability - dt);
     const blockHeld = this.input.down("ShiftLeft", "ShiftRight", "KeyD") || this.input.blockDown;
     const blockPressed = this.input.pressed("ShiftLeft", "ShiftRight", "KeyD") || this.input.blockPressed;
+    player.lane = this.input.down("ArrowUp", "KeyW")
+      ? "high"
+      : this.input.down("ArrowDown", "KeyS")
+        ? "low"
+        : "mid";
+    player.y = 305 + this.laneOffset(player.lane);
 
     if (blockPressed && player.state !== "HIT_STUN") {
       player.state = "PARRY_WINDOW";
@@ -232,21 +278,54 @@ export class Game {
   updateEnemy(dt) {
     const enemy = this.enemy;
     enemy.stateTime += dt;
+    enemy.feintCooldown = Math.max(0, enemy.feintCooldown - dt);
     const level = LEVELS[this.levelIndex];
+    if (level.bossPhases) {
+      const phaseIndex = level.bossPhases.reduce(
+        (last, phase, index) => (enemy.health <= phase.healthAtOrBelow ? index : last),
+        -1,
+      );
+      enemy.bossPhase = phaseIndex < 0 ? 0 : phaseIndex + 1;
+    }
+    if (level.armorRegenMs && enemy.armor < enemy.maxArmor) {
+      enemy.armorRegenTime += dt;
+      if (enemy.armorRegenTime >= level.armorRegenMs / 1000) {
+        enemy.armor += 1;
+        enemy.armorRegenTime = 0;
+        this.burst(enemy.x + 18, enemy.y + 52, "#b28cff", 8);
+      }
+    }
     if (enemy.state === "IDLE" && enemy.stateTime >= Math.max(0.35, (level.shotIntervalMs / 1000) - 0.8)) {
       enemy.state = "TELEGRAPH";
       enemy.stateTime = 0;
     } else if (enemy.state === "TELEGRAPH" && enemy.stateTime >= 0.8) {
+      if (level.feint && enemy.feintCooldown <= 0 && Math.random() < 0.2) {
+        enemy.state = "FEINT";
+        enemy.stateTime = 0;
+        enemy.feintCooldown = 4;
+        return;
+      }
       enemy.state = "FIRING";
       enemy.stateTime = 0;
       this.sound.play("laser");
-      for (let i = 0; i < level.shotsPerVolley; i += 1) {
-        this.projectiles.push(new Projectile(enemy.x - 12, enemy.y + 49 + i * 12, -340));
+      const phase = level.bossPhases && level.bossPhases[enemy.bossPhase - 1];
+      const shots = phase ? phase.shotsPerVolley : level.shotsPerVolley;
+      const lanes = level.shotLanes || ["mid"];
+      for (let i = 0; i < shots; i += 1) {
+        const lane = lanes[(enemy.volleyIndex + i) % lanes.length];
+        this.projectiles.push(new Projectile(enemy.x - 12, this.laneY(lane), -340, 0, "enemy", lane));
       }
+      enemy.volleyIndex += shots;
     } else if (enemy.state === "FIRING" && enemy.stateTime >= 0.16) {
       enemy.state = "VULNERABLE_OPENING";
       enemy.stateTime = 0;
-    } else if (enemy.state === "VULNERABLE_OPENING" && enemy.stateTime >= level.openingMs / 1000) {
+    } else if (
+      enemy.state === "VULNERABLE_OPENING" &&
+      enemy.stateTime >= (phaseOpening(level, enemy.bossPhase) / 1000)
+    ) {
+      enemy.state = "IDLE";
+      enemy.stateTime = 0;
+    } else if (enemy.state === "FEINT" && enemy.stateTime >= 0.32) {
       enemy.state = "IDLE";
       enemy.stateTime = 0;
     } else if (enemy.state === "STAGGERED" && enemy.stateTime >= 0.5) {
@@ -324,13 +403,32 @@ export class Game {
         this.burst(575, slash.y + 20, "#aaa5ff", 5);
         this.player.stateTime = 0.21;
       } else if (slash.intersects(this.enemy)) {
+        const opening = ["VULNERABLE_OPENING", "STAGGERED"].includes(this.enemy.state);
         this.damageEnemy(false);
+        if (!opening && LEVELS[this.levelIndex].counterSlash) {
+          this.projectiles.push(new Projectile(this.enemy.x - 12, this.laneY(this.player.lane), -520));
+          this.burst(this.enemy.x, this.enemy.y + 54, "#ff557f", 8);
+        }
         this.player.stateTime = 0.21;
       }
     }
   }
 
   damageEnemy(reflected) {
+    if (this.enemy.armor > 0) {
+      if (!reflected) return;
+      this.enemy.armor -= 1;
+      this.enemy.state = this.enemy.armor === 0 ? "VULNERABLE_OPENING" : "STAGGERED";
+      this.enemy.stateTime = 0;
+      this.score += 250;
+      this.burst(this.enemy.x + 18, this.enemy.y + 52, "#b28cff", 18);
+      this.hitStop = 0.06;
+      this.shake = 0.35;
+      this.sound.play("parry");
+      this.tutorialText = this.enemy.armor === 0 ? "ARMOR SHATTERED — STRIKE!" : "ARMOR DAMAGED — PARRY AGAIN";
+      this.tutorialAlpha = 1;
+      return;
+    }
     if (this.enemy.state !== "VULNERABLE_OPENING" && this.enemy.state !== "STAGGERED") {
       if (reflected) {
         this.enemy.state = "STAGGERED";
@@ -353,6 +451,8 @@ export class Game {
       if (this.waveIndex + 1 < level.waves) {
         this.waveIndex += 1;
         this.enemy.health = 2;
+        this.enemy.maxHealth = 2;
+        this.enemy.armor = this.enemy.maxArmor;
         this.enemy.state = "IDLE";
         this.enemy.stateTime = 0;
         this.burst(this.enemy.x + 18, this.enemy.y + 56, "#ffd166", 18);
@@ -449,7 +549,9 @@ export class Game {
     const ctx = this.ctx;
     let accent = color;
     if (entity.state === "TELEGRAPH") accent = "#ffd166";
+    else if (entity.state === "FEINT") accent = "#ff8c56";
     else if (entity.state === "VULNERABLE_OPENING" || entity.state === "STAGGERED") accent = "#83ffb5";
+    else if (entity.armor > 0) accent = "#b28cff";
     ctx.save();
     ctx.shadowColor = accent;
     ctx.shadowBlur = entity.state === "BLOCKING" ? 28 : 18;
@@ -573,13 +675,22 @@ export class Game {
     ctx.fillStyle = "#311b32";
     ctx.fillRect(848, 70, 82, 9);
     ctx.fillStyle = "#ff4f8b";
-    ctx.fillRect(848, 70, 82 * Math.max(0, this.enemy.health / 2), 9);
+    ctx.fillRect(848, 70, 82 * Math.max(0, this.enemy.health / this.enemy.maxHealth), 9);
+    if (this.enemy.maxArmor > 0) {
+      ctx.fillStyle = "#261d3f";
+      ctx.fillRect(848, 83, 82, 5);
+      ctx.fillStyle = "#b28cff";
+      ctx.fillRect(848, 83, 82 * (this.enemy.armor / this.enemy.maxArmor), 5);
+    }
 
     ctx.textAlign = "center";
     ctx.fillStyle = "#d4e5ff";
     ctx.fillText(`LEVEL ${this.levelIndex + 1}  /  WAVE ${this.waveIndex + 1} OF ${LEVELS[this.levelIndex].waves}`, 480, 24);
     ctx.fillStyle = "#8ea2c3";
     ctx.fillText(`SCORE ${this.score}     COMBO x${this.combo}`, 480, 511);
+    ctx.fillStyle = "#9cb1d2";
+    ctx.font = "600 11px Rajdhani, sans-serif";
+    ctx.fillText(`LANE ${this.player.lane.toUpperCase()}  ·  W / ↑ HIGH  ·  S / ↓ LOW`, 480, 531);
     ctx.beginPath();
     ctx.strokeStyle = "#263650";
     ctx.lineWidth = 4;

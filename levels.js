@@ -22,6 +22,7 @@ export const LEVELS = [
     shotIntervalMs: 1600,
     shotsPerVolley: 2,
     blocker: true,
+    shotLanes: ["high", "low"],
   },
   {
     name: "Mirror Citadel",
@@ -30,6 +31,11 @@ export const LEVELS = [
     shotIntervalMs: 1450,
     shotsPerVolley: 2,
     blocker: true,
+    shotLanes: ["high", "low"],
+    armored: true,
+    armorLayers: 2,
+    feint: true,
+    splitBarrier: true,
   },
   {
     name: "Grandmaster",
@@ -38,5 +44,16 @@ export const LEVELS = [
     shotIntervalMs: 1250,
     shotsPerVolley: 3,
     blocker: true,
+    shotLanes: ["high", "mid", "low"],
+    armored: true,
+    armorLayers: 3,
+    counterSlash: true,
+    bossHealth: 6,
+    bossPhases: [
+      { healthAtOrBelow: 4, shotsPerVolley: 3, openingMs: 650 },
+      { healthAtOrBelow: 2, shotsPerVolley: 3, openingMs: 500 },
+    ],
+    splitBarrier: true,
+    armorRegenMs: 5500,
   },
 ];
