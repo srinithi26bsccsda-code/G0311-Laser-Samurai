@@ -38,3 +38,55 @@ export class Entity {
     ctx.restore();
   }
 }
+
+export class Projectile extends Entity {
+  constructor(x, y, vx, vy = 0, owner = "enemy", lane = "mid") {
+    super(x, y, 22, 6, owner === "player" ? "#8affff" : "#ff648f");
+    this.vx = vx;
+    this.vy = vy;
+    this.owner = owner;
+    this.lane = lane;
+  }
+
+  update(dt) {
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    if (this.x < -40 || this.x > 1000 || this.y < 240 || this.y > 460) this.active = false;
+  }
+
+  draw(ctx) {
+    ctx.save();
+    ctx.shadowColor = this.color;
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = this.color;
+    ctx.fillRect(this.x, this.y, this.width, this.height);
+    ctx.restore();
+  }
+}
+
+export class Particle {
+  constructor(x, y, color, vx, vy, life = 0.35, size = 3) {
+    this.x = x;
+    this.y = y;
+    this.color = color;
+    this.vx = vx;
+    this.vy = vy;
+    this.life = life;
+    this.maxLife = life;
+    this.size = size;
+  }
+
+  update(dt) {
+    this.life -= dt;
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.vy += 70 * dt;
+  }
+
+  draw(ctx) {
+    ctx.globalAlpha = Math.max(0, this.life / this.maxLife);
+    ctx.fillStyle = this.color;
+    ctx.fillRect(this.x, this.y, this.size, this.size);
+    ctx.globalAlpha = 1;
+  }
+}
