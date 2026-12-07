@@ -42,10 +42,19 @@ export class Entity {
 export class Projectile extends Entity {
   constructor(x, y, vx, vy = 0, owner = "enemy", lane = "mid") {
     super(x, y, 22, 6, owner === "player" ? "#8affff" : "#ff648f");
+    this.reset(x, y, vx, vy, owner, lane);
+  }
+
+  reset(x, y, vx, vy = 0, owner = "enemy", lane = "mid") {
+    this.x = x;
+    this.y = y;
     this.vx = vx;
     this.vy = vy;
     this.owner = owner;
     this.lane = lane;
+    this.active = true;
+    this.color = owner === "player" ? "#8affff" : "#ff648f";
+    return this;
   }
 
   update(dt) {

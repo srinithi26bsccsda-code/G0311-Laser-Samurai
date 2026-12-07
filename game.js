@@ -11,8 +11,10 @@ function phaseOpening(level, bossPhase) {
 const GameState = Object.freeze({
   TITLE: "TITLE",
   PLAYING: "PLAYING",
+  PAUSED: "PAUSED",
   LEVEL_CLEAR: "LEVEL_CLEAR",
   GAME_OVER: "GAME_OVER",
+  VICTORY: "VICTORY",
 });
 
 class Input {
@@ -23,6 +25,7 @@ class Input {
     this.mousePressed = false;
     this.blockDown = false;
     this.blockPressed = false;
+    this.blockPointers = new Set();
     window.addEventListener("keydown", (event) => {
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) {
         event.preventDefault();
@@ -32,9 +35,11 @@ class Input {
     });
     window.addEventListener("keyup", (event) => this.keysDown.delete(event.code));
     canvas.addEventListener("pointerdown", (event) => {
-      if (event.button === 2) {
+      const touchBlock = event.pointerType === "touch" && event.offsetX >= canvas.clientWidth / 2;
+      if (event.button === 2 || touchBlock) {
         this.blockDown = true;
         this.blockPressed = true;
+        this.blockPointers.add(event.pointerId);
       } else {
         this.mouseDown = true;
         this.mousePressed = true;
@@ -42,8 +47,15 @@ class Input {
       canvas.setPointerCapture(event.pointerId);
     });
     canvas.addEventListener("pointerup", (event) => {
-      if (event.button === 2) this.blockDown = false;
+      if (this.blockPointers.has(event.pointerId) || event.button === 2) {
+        this.blockPointers.delete(event.pointerId);
+        this.blockDown = this.blockPointers.size > 0;
+      }
       else this.mouseDown = false;
+    });
+    canvas.addEventListener("pointercancel", (event) => {
+      this.blockPointers.delete(event.pointerId);
+      this.blockDown = this.blockPointers.size > 0;
     });
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   }
@@ -103,14 +115,21 @@ export class Game {
     this.ctx = canvas.getContext("2d");
     if (!this.ctx) throw new Error("This browser does not support the canvas game.");
     this.input = new Input(canvas);
+    this.resizeCanvas();
+    window.addEventListener("resize", () => this.resizeCanvas());
+    this.saveData = this.loadSaveData();
+    this.selectedLevel = this.saveData.unlockedLevel;
     this.state = GameState.TITLE;
     this.debug = false;
     this.elapsed = 0;
     this.lastTime = 0;
+    this.frameDt = 0;
     this.levelIndex = 0;
     this.waveIndex = 0;
     this.score = 0;
     this.combo = 0;
+    this.parries = 0;
+    this.shotsFired = 0;
     this.player = new Entity(235, 305, 46, 96, "#35e7f2");
     this.player.health = 3;
     this.player.stamina = 100;
@@ -132,6 +151,7 @@ export class Game {
     this.enemy.state = "IDLE";
     this.enemy.stateTime = 0;
     this.projectiles = [];
+    this.projectilePool = [];
     this.blockers = [];
     this.particles = [];
     this.sound = new SoundSynth();
@@ -146,8 +166,55 @@ export class Game {
     requestAnimationFrame(this.loop);
   }
 
+  resizeCanvas() {
+    const ratio = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    this.canvas.width = WIDTH * ratio;
+    this.canvas.height = HEIGHT * ratio;
+    this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  }
+
+  loadSaveData() {
+    const empty = { unlockedLevel: 0, highScores: Array(LEVELS.length).fill(0) };
+    try {
+      const raw = window.localStorage.getItem("laserSamuraiSaveV1");
+      if (!raw) return empty;
+      const saved = JSON.parse(raw);
+      if (!saved || !Number.isInteger(saved.unlockedLevel) || !Array.isArray(saved.highScores)) return empty;
+      return {
+        unlockedLevel: Math.max(0, Math.min(LEVELS.length - 1, saved.unlockedLevel)),
+        highScores: LEVELS.map((_, index) => Number.isFinite(saved.highScores[index]) ? saved.highScores[index] : 0),
+      };
+    } catch (error) {
+      console.warn("Could not read the Laser Samurai save data.", error);
+      return empty;
+    }
+  }
+
+  saveProgress() {
+    try {
+      window.localStorage.setItem("laserSamuraiSaveV1", JSON.stringify(this.saveData));
+    } catch (error) {
+      console.warn("Could not save Laser Samurai progress.", error);
+    }
+  }
+
+  spawnProjectile(x, y, vx, vy = 0, owner = "enemy", lane = "mid") {
+    const projectile = this.projectilePool.pop();
+    this.projectiles.push(
+      projectile
+        ? projectile.reset(x, y, vx, vy, owner, lane)
+        : new Projectile(x, y, vx, vy, owner, lane),
+    );
+  }
+
+  clearProjectiles() {
+    this.projectilePool.push(...this.projectiles);
+    this.projectiles.length = 0;
+  }
+
   loop(timestamp) {
     const dt = this.lastTime ? Math.min((timestamp - this.lastTime) / 1000, 0.05) : 0;
+    this.frameDt = dt;
     this.lastTime = timestamp;
     this.elapsed += dt;
     if (this.hitStop > 0) this.hitStop = Math.max(0, this.hitStop - dt);
@@ -163,15 +230,37 @@ export class Game {
 
   update(dt) {
     if (this.input.pressed("Backquote")) this.debug = !this.debug;
-    if (this.state === GameState.TITLE && (this.input.pressed("Space", "Enter") || this.input.mousePressed)) {
-      this.beginLevel(this.levelIndex);
-      this.sound.play("parry");
-      this.tutorialAlpha = 1;
+    if (this.state === GameState.TITLE) {
+      if (this.input.pressed("ArrowUp", "KeyW")) {
+        this.selectedLevel = Math.max(0, this.selectedLevel - 1);
+      }
+      if (this.input.pressed("ArrowDown", "KeyS")) {
+        this.selectedLevel = Math.min(this.saveData.unlockedLevel, this.selectedLevel + 1);
+      }
+      if (this.input.pressed("Space", "Enter") || this.input.mousePressed) {
+        this.beginLevel(this.selectedLevel);
+        this.sound.play("parry");
+        this.tutorialAlpha = 1;
+      }
+    }
+    if (this.state === GameState.PAUSED) {
+      if (this.input.pressed("Escape", "Enter", "Space")) this.state = GameState.PLAYING;
+      return;
+    }
+    if (this.state === GameState.PLAYING && this.input.pressed("Escape")) {
+      this.state = GameState.PAUSED;
+      return;
+    }
+    if (this.state === GameState.LEVEL_CLEAR && this.input.pressed("Space", "Enter")) {
+      if (this.levelIndex + 1 < LEVELS.length) this.beginLevel(this.levelIndex + 1);
+      else this.state = GameState.VICTORY;
+      return;
+    }
+    if (this.state === GameState.VICTORY && this.input.pressed("Space", "Enter")) {
+      this.state = GameState.TITLE;
+      return;
     }
     if (this.state !== GameState.PLAYING) {
-      if (this.state === GameState.LEVEL_CLEAR && this.input.pressed("Space", "Enter")) {
-        this.state = GameState.TITLE;
-      }
       if (this.state === GameState.GAME_OVER && this.input.pressed("Space", "Enter")) {
         this.resetGame();
         this.state = GameState.TITLE;
@@ -200,9 +289,14 @@ export class Game {
     this.enemy.state = "IDLE";
     this.enemy.stateTime = 0;
     this.player.health = Math.max(1, this.player.health);
+    this.player.state = "IDLE";
+    this.player.stateTime = 0;
+    this.player.attackCooldown = 0;
     this.player.lane = "mid";
     this.player.y = 305;
-    this.projectiles = [];
+    this.clearProjectiles();
+    this.parries = 0;
+    this.shotsFired = 0;
     this.enemy.maxHealth = level.bossHealth || 2;
     this.enemy.health = this.enemy.maxHealth;
     this.blockers = [];
@@ -250,7 +344,7 @@ export class Game {
     } else if (blockHeld && player.state !== "HIT_STUN" && player.state !== "SLASHING") {
       if (player.state !== "BLOCKING" && player.state !== "PARRY_WINDOW") player.stateTime = 0;
       player.state = player.state === "PARRY_WINDOW" ? player.state : "BLOCKING";
-    } else if (!blockHeld && ["BLOCKING", "PARRY_WINDOW"].includes(player.state)) {
+    } else if (!blockHeld && player.state === "BLOCKING") {
       player.state = "IDLE";
     }
 
@@ -311,9 +405,10 @@ export class Game {
       const phase = level.bossPhases && level.bossPhases[enemy.bossPhase - 1];
       const shots = phase ? phase.shotsPerVolley : level.shotsPerVolley;
       const lanes = level.shotLanes || ["mid"];
+      this.shotsFired += shots;
       for (let i = 0; i < shots; i += 1) {
         const lane = lanes[(enemy.volleyIndex + i) % lanes.length];
-        this.projectiles.push(new Projectile(enemy.x - 12, this.laneY(lane), -340, 0, "enemy", lane));
+        this.spawnProjectile(enemy.x - 12, this.laneY(lane), -340, 0, "enemy", lane);
       }
       enemy.volleyIndex += shots;
     } else if (enemy.state === "FIRING" && enemy.stateTime >= 0.16) {
@@ -355,6 +450,7 @@ export class Game {
             this.player.stamina = Math.min(100, this.player.stamina + 25);
             this.score += 100;
             this.combo += 1;
+            this.parries += 1;
             this.enemy.state = "STAGGERED";
             this.enemy.stateTime = 0;
             this.hitStop = 0.05;
@@ -395,7 +491,12 @@ export class Game {
         if (projectile.intersects(slash)) projectile.active = false;
       }
     }
-    this.projectiles = this.projectiles.filter((projectile) => projectile.active);
+    const activeProjectiles = [];
+    for (const projectile of this.projectiles) {
+      if (projectile.active) activeProjectiles.push(projectile);
+      else this.projectilePool.push(projectile);
+    }
+    this.projectiles = activeProjectiles;
 
     if (this.player.state === "SLASHING" && this.player.stateTime >= 0.12 && this.player.stateTime < 0.2) {
       const slash = new Entity(this.player.x + 260, this.player.y + 42, 210, 45);
@@ -406,7 +507,7 @@ export class Game {
         const opening = ["VULNERABLE_OPENING", "STAGGERED"].includes(this.enemy.state);
         this.damageEnemy(false);
         if (!opening && LEVELS[this.levelIndex].counterSlash) {
-          this.projectiles.push(new Projectile(this.enemy.x - 12, this.laneY(this.player.lane), -520));
+          this.spawnProjectile(this.enemy.x - 12, this.laneY(this.player.lane), -520);
           this.burst(this.enemy.x, this.enemy.y + 54, "#ff557f", 8);
         }
         this.player.stateTime = 0.21;
@@ -461,6 +562,7 @@ export class Game {
         this.state = GameState.PLAYING;
       } else {
         this.state = GameState.LEVEL_CLEAR;
+        this.recordLevelClear();
       }
     }
   }
@@ -487,9 +589,30 @@ export class Game {
     this.enemy.health = 2;
     this.enemy.state = "IDLE";
     this.enemy.stateTime = 0;
-    this.projectiles = [];
+    this.clearProjectiles();
     this.waveIndex = 0;
     this.blockers = [];
+  }
+
+  recordLevelClear() {
+    this.saveData.highScores[this.levelIndex] = Math.max(
+      this.saveData.highScores[this.levelIndex],
+      this.score,
+    );
+    this.saveData.unlockedLevel = Math.max(
+      this.saveData.unlockedLevel,
+      Math.min(LEVELS.length - 1, this.levelIndex + 1),
+    );
+    this.selectedLevel = Math.min(this.levelIndex + 1, this.saveData.unlockedLevel);
+    this.saveProgress();
+  }
+
+  rank() {
+    const accuracy = this.shotsFired === 0 ? 0 : this.parries / this.shotsFired;
+    if (accuracy >= 0.8) return "S";
+    if (accuracy >= 0.55) return "A";
+    if (accuracy >= 0.3) return "B";
+    return "C";
   }
 
   drawBackground() {
@@ -509,7 +632,8 @@ export class Game {
     ctx.beginPath();
     ctx.arc(480, 200, 92, 0, Math.PI * 2);
     ctx.stroke();
-    for (let x = 0; x < WIDTH; x += 64) {
+    const gridOffsetX = (this.elapsed * 16) % 64;
+    for (let x = gridOffsetX - 64; x < WIDTH; x += 64) {
       ctx.strokeStyle = "rgba(66, 202, 255, 0.12)";
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -517,7 +641,8 @@ export class Game {
       ctx.lineTo(x, HEIGHT);
       ctx.stroke();
     }
-    for (let y = 316; y < HEIGHT; y += 28) {
+    const gridOffsetY = (this.elapsed * 10) % 28;
+    for (let y = 316 + gridOffsetY; y < HEIGHT; y += 28) {
       const progress = (y - 285) / (HEIGHT - 285);
       ctx.strokeStyle = `rgba(66, 202, 255, ${0.08 + progress * 0.1})`;
       ctx.beginPath();
@@ -612,10 +737,10 @@ export class Game {
     ctx.font = "600 12px Rajdhani, sans-serif";
     ctx.textAlign = "center";
     ctx.fillText("PLAYER", 258, 446);
-    ctx.fillText("TRAINING BOT", 702, 446);
+    ctx.fillText(this.levelIndex === 4 ? "GRANDMASTER" : this.levelIndex === 3 ? "MIRROR SAMURAI" : "TRAINING BOT", 702, 446);
 
     if (this.state === GameState.TITLE) {
-      this.drawOverlay("READY YOUR BLADE", "Press SPACE or click to enter the dojo");
+      this.drawTitleScreen();
     } else if (this.state === GameState.PLAYING) {
       ctx.textAlign = "left";
       ctx.fillStyle = "#c5d5ef";
@@ -626,7 +751,7 @@ export class Game {
       ctx.fillText("BLOCK  SHIFT / RIGHT CLICK", 930, 36);
       ctx.textAlign = "center";
       ctx.fillStyle = "#9cb1d2";
-      ctx.fillText("SPACE / CLICK TO STRIKE", 480, 489);
+      ctx.fillText("SPACE / CLICK STRIKE  ·  SHIFT / RIGHT CLICK BLOCK", 480, 489);
       this.drawHud();
       if (this.tutorialAlpha > 0) {
         ctx.globalAlpha = this.tutorialAlpha;
@@ -636,20 +761,74 @@ export class Game {
         ctx.globalAlpha = 1;
       }
     } else if (this.state === GameState.LEVEL_CLEAR) {
-      this.drawOverlay("BOT DEFEATED", "Press SPACE to return to the title");
+      const nextName = LEVELS[this.levelIndex + 1] ? LEVELS[this.levelIndex + 1].name : "your victory summary";
+      this.drawOverlay("LEVEL CLEAR", `Press SPACE to continue to ${nextName}`);
+      this.drawResultSummary();
     } else if (this.state === GameState.GAME_OVER) {
       this.drawOverlay("DOJO LOST", "Press SPACE to try again");
+    } else if (this.state === GameState.PAUSED) {
+      this.drawOverlay("PAUSED", "Press ESC, ENTER, or SPACE to resume");
+    } else if (this.state === GameState.VICTORY) {
+      this.drawOverlay("GRANDMASTER DEFEATED", "The five-level dojo is complete");
+      this.drawResultSummary();
     }
 
     if (this.debug) {
       this.player.drawHitbox(ctx);
       this.enemy.drawHitbox(ctx);
+      for (const projectile of this.projectiles) projectile.drawHitbox(ctx);
+      for (const blocker of this.blockers) blocker.drawHitbox(ctx);
       ctx.fillStyle = "#fff";
       ctx.textAlign = "left";
       ctx.font = "12px monospace";
-      ctx.fillText(`STATE ${this.state} / ${this.player.state}  TIME ${this.elapsed.toFixed(2)}s`, 12, 525);
+      ctx.fillText(
+        `STATE ${this.state} / PLAYER ${this.player.state} ${this.player.stateTime.toFixed(2)}s / ENEMY ${this.enemy.state} ${this.enemy.stateTime.toFixed(2)}s / DT ${(this.frameDt * 1000).toFixed(1)}ms`,
+        12,
+        116,
+      );
     }
     ctx.restore();
+  }
+
+  drawTitleScreen() {
+    const ctx = this.ctx;
+    ctx.fillStyle = "rgba(5, 8, 18, 0.76)";
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.textAlign = "center";
+    ctx.shadowColor = "#32e6f4";
+    ctx.shadowBlur = 20;
+    ctx.fillStyle = "#f0fbff";
+    ctx.font = "700 36px Orbitron, sans-serif";
+    ctx.fillText("READY YOUR BLADE", WIDTH / 2, 166);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "#9beefa";
+    ctx.font = "600 16px Rajdhani, sans-serif";
+    ctx.fillText("SELECT A DOJO", WIDTH / 2, 207);
+    for (let index = 0; index < LEVELS.length; index += 1) {
+      const unlocked = index <= this.saveData.unlockedLevel;
+      const selected = index === this.selectedLevel;
+      ctx.fillStyle = selected ? "#35e7f2" : unlocked ? "#d4e5ff" : "#59647b";
+      ctx.font = `${selected ? "700" : "600"} 16px Rajdhani, sans-serif`;
+      ctx.fillText(
+        `${selected ? "›  " : "   "}${index + 1}. ${LEVELS[index].name}${unlocked ? `  /  BEST ${this.saveData.highScores[index]}` : "  /  LOCKED"}`,
+        WIDTH / 2,
+        244 + index * 31,
+      );
+    }
+    ctx.fillStyle = "#9cb1d2";
+    ctx.font = "600 14px Rajdhani, sans-serif";
+    ctx.fillText("W / ↑  ·  S / ↓ TO SELECT     SPACE / CLICK TO START", WIDTH / 2, 421);
+    ctx.fillText("SPACE STRIKE  ·  SHIFT / D / RIGHT CLICK BLOCK  ·  W/S HIGH/LOW LANES", WIDTH / 2, 448);
+    ctx.fillText("PARRY THE RED BOLTS, THEN STRIKE DURING THE GREEN OPENING", WIDTH / 2, 475);
+  }
+
+  drawResultSummary() {
+    const ctx = this.ctx;
+    const accuracy = this.shotsFired === 0 ? 0 : Math.round((this.parries / this.shotsFired) * 100);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#d4e5ff";
+    ctx.font = "600 18px Rajdhani, sans-serif";
+    ctx.fillText(`RANK ${this.rank()}  ·  PARRY ACCURACY ${accuracy}%  ·  SCORE ${this.score}`, WIDTH / 2, 350);
   }
 
   drawHud() {
