@@ -1,1 +1,111 @@
+@import url("https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;600;700;800&family=Rajdhani:wght@400;500;600;700&display=swap");
 
+:root {
+  color-scheme: dark;
+  font-family: "Rajdhani", "Segoe UI", sans-serif;
+  background: #080b17;
+  color: #e6f4ff;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  overflow-x: hidden;
+  background:
+    radial-gradient(ellipse at 50% 40%, rgba(32, 54, 100, 0.3), transparent 58%),
+    #080b17;
+}
+
+.game-shell {
+  width: min(100%, 1120px);
+  padding: 28px clamp(12px, 3vw, 36px);
+}
+
+.site-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 auto 15px;
+  max-width: 960px;
+}
+
+.site-header h1 {
+  margin: 0;
+  font: 700 clamp(20px, 3vw, 30px) "Orbitron", sans-serif;
+  letter-spacing: 0.16em;
+}
+
+.site-header h1 span {
+  color: #39e9ff;
+  text-shadow: 0 0 18px rgba(57, 233, 255, 0.45);
+}
+
+.eyebrow {
+  margin: 0;
+  color: #8a9bb5;
+  font: 600 11px "Orbitron", sans-serif;
+  letter-spacing: 0.18em;
+}
+
+.canvas-frame {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid rgba(79, 212, 255, 0.4);
+  border-radius: 8px;
+  background: #090e1f;
+  box-shadow: 0 0 42px rgba(23, 179, 224, 0.13), 0 24px 80px #02040b;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  touch-action: none;
+}
+
+.controls-hint {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px 30px;
+  margin-top: 15px;
+  color: #8a9bb5;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+kbd {
+  padding: 3px 6px;
+  border: 1px solid #35435c;
+  border-radius: 4px;
+  background: #11182a;
+  color: #c9f8ff;
+  font: 600 10px "Orbitron", sans-serif;
+}
+
+@media (max-width: 600px) {
+  .site-header {
+    display: block;
+  }
+
+  .eyebrow {
+    margin-bottom: 7px;
+  }
+
+  .controls-hint {
+    gap: 8px 14px;
+    font-size: 11px;
+  }
+}

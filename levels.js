@@ -1,0 +1,42 @@
+export const LEVELS = [
+  {
+    name: "Dojo Training",
+    waves: 2,
+    openingMs: 1500,
+    shotIntervalMs: 2500,
+    shotsPerVolley: 1,
+    blocker: false,
+  },
+  {
+    name: "Shifting Barriers",
+    waves: 3,
+    openingMs: 900,
+    shotIntervalMs: 1800,
+    shotsPerVolley: 2,
+    blocker: true,
+  },
+  {
+    name: "Dual-Angle Assault",
+    waves: 3,
+    openingMs: 850,
+    shotIntervalMs: 1600,
+    shotsPerVolley: 2,
+    blocker: true,
+  },
+  {
+    name: "Mirror Citadel",
+    waves: 4,
+    openingMs: 700,
+    shotIntervalMs: 1450,
+    shotsPerVolley: 2,
+    blocker: true,
+  },
+  {
+    name: "Grandmaster",
+    waves: 1,
+    openingMs: 650,
+    shotIntervalMs: 1250,
+    shotsPerVolley: 3,
+    blocker: true,
+  },
+];
